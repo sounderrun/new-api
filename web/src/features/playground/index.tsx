@@ -16,6 +16,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
+
+import { AgentWorkspace } from './agent'
 import { PlaygroundChat } from './components/chat/playground-chat'
 import { PlaygroundInput } from './components/input/playground-input'
 import {
@@ -25,7 +33,25 @@ import {
   usePlaygroundState,
 } from './hooks'
 
+const PLAYGROUND_MODE_KEY = 'playground_mode'
+
+type PlaygroundMode = 'chat' | 'agent'
+
 export function Playground() {
+  const { t } = useTranslation()
+  // The agent bridge only serves the root owner on this computer.
+  const canUseAgent = useAuthStore(
+    (state) => (state.auth.user?.role ?? 0) >= ROLE.SUPER_ADMIN
+  )
+  const [mode, setMode] = useState<PlaygroundMode>(() =>
+    localStorage.getItem(PLAYGROUND_MODE_KEY) === 'agent' ? 'agent' : 'chat'
+  )
+  const activeMode: PlaygroundMode = canUseAgent ? mode : 'chat'
+  const changeMode = (value: unknown) => {
+    if (value !== 'chat' && value !== 'agent') return
+    localStorage.setItem(PLAYGROUND_MODE_KEY, value)
+    setMode(value)
+  }
   const {
     config,
     parameterEnabled,
@@ -74,8 +100,29 @@ export function Playground() {
     updateConfig,
   })
 
+  const modeSwitch = canUseAgent && (
+    <div className='flex shrink-0 justify-center border-b py-1.5'>
+      <Tabs onValueChange={changeMode} value={activeMode}>
+        <TabsList>
+          <TabsTrigger value='chat'>{t('Chat')}</TabsTrigger>
+          <TabsTrigger value='agent'>{t('Agent')}</TabsTrigger>
+        </TabsList>
+      </Tabs>
+    </div>
+  )
+
+  if (activeMode === 'agent') {
+    return (
+      <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
+        {modeSwitch}
+        <AgentWorkspace />
+      </div>
+    )
+  }
+
   return (
     <div className='relative flex size-full min-h-0 flex-col overflow-hidden'>
+      {modeSwitch}
       {/* Full-width scroll container: scrolling works even over side whitespace */}
       <div className='flex min-h-0 flex-1 flex-col overflow-hidden'>
         <PlaygroundChat

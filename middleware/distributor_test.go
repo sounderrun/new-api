@@ -202,6 +202,33 @@ func TestTokenModelLimitAllowsExemptAtNameByFullName(t *testing.T) {
 	assert.False(t, TokenModelLimitAllows(baseOnly, "opaque@sha256:deadbeef"))
 }
 
+func TestPlaygroundSpeechRetainsRequestedGroup(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/pg/audio/speech", strings.NewReader(`{"model":"gemini-2.5-flash-tts","group":"speech-group","input":"Ciao"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	request, selectChannel, err := getModelRequest(c)
+	require.NoError(t, err)
+	assert.True(t, selectChannel)
+	assert.Equal(t, "gemini-2.5-flash-tts", request.Model)
+	assert.Equal(t, "speech-group", request.Group)
+	assert.Equal(t, "speech-group", common.GetContextKeyString(c, constant.ContextKeyTokenGroup))
+}
+
+func TestPlaygroundSpeechRejectsUnavailableGroup(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	engine := gin.New()
+	engine.POST("/pg/audio/speech", func(c *gin.Context) {
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+	}, Distribute(), func(c *gin.Context) {
+		t.Error("unauthorized group must not reach the relay")
+	})
+	request := httptest.NewRequest(http.MethodPost, "/pg/audio/speech", strings.NewReader(`{"model":"gemini-2.5-flash-tts","group":"unavailable-speech-group","input":"Ciao"}`))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusForbidden, recorder.Code)
+}
+
 func TestDistributeHidesTaskPluginDetailsButLogsDiagnostics(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	previousCacheEnabled := common.MemoryCacheEnabled

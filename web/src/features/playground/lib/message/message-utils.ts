@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { FileUIPart } from 'ai'
 import { nanoid } from 'nanoid'
 
 import { MESSAGE_ROLES, MESSAGE_STATUS } from '../../constants'
@@ -76,12 +77,18 @@ export function updateCurrentVersionContent(
  */
 export function createUserMessage(
   content: string,
-  createdAt: number = Date.now()
+  createdAt: number = Date.now(),
+  files?: FileUIPart[]
 ): Message {
   return {
     key: nanoid(),
     from: MESSAGE_ROLES.USER,
-    versions: [createMessageVersion(content)],
+    versions: [
+      {
+        ...createMessageVersion(content),
+        ...(files?.length ? { files } : {}),
+      },
+    ],
     createdAt,
   }
 }
@@ -154,6 +161,25 @@ export function getTextContent(content: string | ContentPart[]): string {
  */
 export function formatMessageForAPI(message: Message): ChatCompletionMessage {
   const currentVersion = getCurrentVersion(message)
+  if (currentVersion.files?.length) {
+    const content: ContentPart[] = currentVersion.content
+      ? [{ type: 'text', text: currentVersion.content }]
+      : []
+    for (const file of currentVersion.files) {
+      content.push(
+        file.mediaType.startsWith('image/')
+          ? { type: 'image_url', image_url: { url: file.url } }
+          : {
+              type: 'file',
+              file: {
+                filename: file.filename || 'attachment',
+                file_data: file.url,
+              },
+            }
+      )
+    }
+    return { role: message.from, content }
+  }
   return {
     role: message.from,
     content: currentVersion.content,

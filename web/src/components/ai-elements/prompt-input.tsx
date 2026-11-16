@@ -177,20 +177,19 @@ export function PromptInputProvider({
   const openRef = useRef<() => void>(() => {})
 
   const add = useCallback((files: File[] | FileList) => {
-    const incoming = Array.from(files)
+    const incoming = [...files]
     if (incoming.length === 0) return
 
-    setAttachements((prev) =>
-      prev.concat(
-        incoming.map((file) => ({
-          id: nanoid(),
-          type: 'file' as const,
-          url: URL.createObjectURL(file),
-          mediaType: file.type,
-          filename: file.name,
-        }))
-      )
-    )
+    setAttachements((prev) => [
+      ...prev,
+      ...incoming.map((file) => ({
+        id: nanoid(),
+        type: 'file' as const,
+        url: URL.createObjectURL(file),
+        mediaType: file.type,
+        filename: file.name,
+      })),
+    ])
   }, [])
 
   const remove = useCallback((id: string) => {
@@ -430,6 +429,7 @@ export type PromptInputProps = Omit<
   'onSubmit' | 'onError'
 > & {
   accept?: string // e.g., "image/*" or leave undefined for any
+  disabled?: boolean
   multiple?: boolean
   // When true, accepts drops anywhere on document. Default false (opt-in).
   globalDrop?: boolean
@@ -439,7 +439,7 @@ export type PromptInputProps = Omit<
   maxFiles?: number
   maxFileSize?: number // bytes
   onError?: (err: {
-    code: 'max_files' | 'max_file_size' | 'accept'
+    code: 'max_files' | 'max_file_size' | 'accept' | 'file_read'
     message: string
   }) => void
   onSubmit: (
@@ -457,6 +457,7 @@ export const PromptInput = ({
   className,
   groupClassName,
   accept,
+  disabled,
   multiple,
   globalDrop,
   syncHiddenInput,
@@ -474,20 +475,20 @@ export const PromptInput = ({
 
   // Refs
   const inputRef = useRef<HTMLInputElement | null>(null)
-  const anchorRef = useRef<HTMLSpanElement>(null)
   const formRef = useRef<HTMLFormElement | null>(null)
-
-  // Find nearest form to scope drag & drop
-  useEffect(() => {
-    const root = anchorRef.current?.closest('form')
-    if (root instanceof HTMLFormElement) {
-      formRef.current = root
-    }
-  }, [])
+  const submittingRef = useRef(false)
+  const mountedRef = useRef(false)
+  const disabledRef = useRef(disabled)
+  const [submitting, setSubmitting] = useState(false)
 
   // ----- Local attachments (only used when no provider)
   const [items, setItems] = useState<(FileUIPart & { id: string })[]>([])
   const files = usingProvider ? controller.attachments.files : items
+  const itemsRef = useRef(items)
+
+  useEffect(() => {
+    disabledRef.current = disabled
+  }, [disabled])
 
   const openFileDialogLocal = useCallback(() => {
     inputRef.current?.click()
@@ -498,64 +499,68 @@ export const PromptInput = ({
       if (!accept || accept.trim() === '') {
         return true
       }
-      if (accept.includes('image/*')) {
-        return f.type.startsWith('image/')
-      }
-      // NOTE: keep simple; expand as needed
-      return true
+      return accept.split(',').some((entry) => {
+        const type = entry.trim().toLowerCase()
+        if (type.startsWith('.')) {
+          return f.name.toLowerCase().endsWith(type)
+        }
+        if (type.endsWith('/*')) {
+          return f.type.toLowerCase().startsWith(type.slice(0, -1))
+        }
+        return type !== '' && f.type.toLowerCase() === type
+      })
     },
     [accept]
   )
 
   const addLocal = useCallback(
     (fileList: File[] | FileList) => {
-      const incoming = Array.from(fileList)
+      if (disabled) return
+      const incoming = [...fileList]
       const accepted = incoming.filter((f) => matchesAccept(f))
-      if (incoming.length && accepted.length === 0) {
+      if (accepted.length < incoming.length) {
         onError?.({
           code: 'accept',
-          message: t('No files match the accepted types.'),
+          message: t('Some files do not match the accepted types.'),
         })
-        return
       }
       const withinSize = (f: File) =>
         maxFileSize ? f.size <= maxFileSize : true
       const sized = accepted.filter(withinSize)
-      if (accepted.length > 0 && sized.length === 0) {
+      if (sized.length < accepted.length) {
         onError?.({
           code: 'max_file_size',
-          message: t('All files exceed the maximum size.'),
+          message: t('Some files exceed the maximum size.'),
         })
-        return
       }
+      if (sized.length === 0) return
 
-      setItems((prev) => {
-        const capacity =
-          typeof maxFiles === 'number'
-            ? Math.max(0, maxFiles - prev.length)
-            : undefined
-        const capped =
-          typeof capacity === 'number' ? sized.slice(0, capacity) : sized
-        if (typeof capacity === 'number' && sized.length > capacity) {
-          onError?.({
-            code: 'max_files',
-            message: t('Too many files. Some were not added.'),
-          })
-        }
-        const next: (FileUIPart & { id: string })[] = []
-        for (const file of capped) {
-          next.push({
-            id: nanoid(),
-            type: 'file',
-            url: URL.createObjectURL(file),
-            mediaType: file.type,
-            filename: file.name,
-          })
-        }
-        return prev.concat(next)
-      })
+      const capacity =
+        typeof maxFiles === 'number'
+          ? Math.max(0, maxFiles - itemsRef.current.length)
+          : undefined
+      const capped =
+        typeof capacity === 'number' ? sized.slice(0, capacity) : sized
+      if (typeof capacity === 'number' && sized.length > capacity) {
+        onError?.({
+          code: 'max_files',
+          message: t('Too many files. Some were not added.'),
+        })
+      }
+      const next: (FileUIPart & { id: string })[] = []
+      for (const file of capped) {
+        next.push({
+          id: nanoid(),
+          type: 'file',
+          url: URL.createObjectURL(file),
+          mediaType: file.type,
+          filename: file.name,
+        })
+      }
+      itemsRef.current = [...itemsRef.current, ...next]
+      setItems(itemsRef.current)
     },
-    [matchesAccept, maxFiles, maxFileSize, onError, t]
+    [disabled, matchesAccept, maxFiles, maxFileSize, onError, t]
   )
 
   const add = useMemo(
@@ -570,14 +575,12 @@ export const PromptInput = ({
     () =>
       controller
         ? (id: string) => controller.attachments.remove(id)
-        : (id: string) =>
-            setItems((prev) => {
-              const found = prev.find((file) => file.id === id)
-              if (found?.url) {
-                URL.revokeObjectURL(found.url)
-              }
-              return prev.filter((file) => file.id !== id)
-            }),
+        : (id: string) => {
+            const found = itemsRef.current.find((file) => file.id === id)
+            if (found?.url) URL.revokeObjectURL(found.url)
+            itemsRef.current = itemsRef.current.filter((file) => file.id !== id)
+            setItems(itemsRef.current)
+          },
     [controller]
   )
 
@@ -585,15 +588,13 @@ export const PromptInput = ({
     () =>
       controller
         ? () => controller.attachments.clear()
-        : () =>
-            setItems((prev) => {
-              for (const file of prev) {
-                if (file.url) {
-                  URL.revokeObjectURL(file.url)
-                }
-              }
-              return []
-            }),
+        : () => {
+            for (const file of itemsRef.current) {
+              URL.revokeObjectURL(file.url)
+            }
+            itemsRef.current = []
+            setItems([])
+          },
     [controller]
   )
 
@@ -632,6 +633,7 @@ export const PromptInput = ({
     const onDrop = (e: DragEvent) => {
       if (e.dataTransfer?.types?.includes('Files')) {
         e.preventDefault()
+        e.stopPropagation()
       }
       if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
         add(e.dataTransfer.files)
@@ -669,30 +671,32 @@ export const PromptInput = ({
     }
   }, [add, globalDrop])
 
-  useEffect(
-    () => () => {
-      if (!usingProvider) {
-        for (const f of files) {
-          if (f.url) URL.revokeObjectURL(f.url)
-        }
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      for (const file of itemsRef.current) {
+        URL.revokeObjectURL(file.url)
       }
-    },
-    [usingProvider, files]
-  )
+    }
+  }, [])
 
   const handleChange: ChangeEventHandler<HTMLInputElement> = (event) => {
     if (event.currentTarget.files) {
       add(event.currentTarget.files)
     }
+    event.currentTarget.value = ''
   }
 
   const convertBlobUrlToDataUrl = async (url: string): Promise<string> => {
     const response = await fetch(url)
+    if (!response.ok) throw new Error('Attachment read failed')
     const blob = await response.blob()
     return new Promise((resolve, reject) => {
       const reader = new FileReader()
-      reader.onloadend = () => resolve(reader.result as string)
-      reader.onerror = reject
+      reader.addEventListener('load', () => resolve(reader.result as string))
+      reader.addEventListener('error', reject)
+      reader.addEventListener('abort', reject)
       reader.readAsDataURL(blob)
     })
   }
@@ -709,10 +713,19 @@ export const PromptInput = ({
     [files, add, remove, clear, openFileDialog]
   )
 
-  const handleSubmit: FormEventHandler<HTMLFormElement> = (event) => {
+  const handleSubmit: FormEventHandler<HTMLFormElement> = async (event) => {
     event.preventDefault()
 
     const form = event.currentTarget
+    if (
+      submittingRef.current ||
+      disabled ||
+      form.getAttribute('aria-disabled') === 'true'
+    ) {
+      return
+    }
+    submittingRef.current = true
+    setSubmitting(true)
     const text = usingProvider
       ? controller.textInput.value
       : (() => {
@@ -720,60 +733,59 @@ export const PromptInput = ({
           return (formData.get('message') as string) || ''
         })()
 
-    // Reset form immediately after capturing text to avoid race condition
-    // where user input during async blob conversion would be lost
-    if (!usingProvider) {
-      form.reset()
-    }
-
-    // Convert blob URLs to data URLs asynchronously
-    Promise.all(
-      files.map(async ({ id, ...item }) => {
-        if (item.url && item.url.startsWith('blob:')) {
-          return {
-            ...item,
-            url: await convertBlobUrlToDataUrl(item.url),
-          }
-        }
-        return item
-      })
-    ).then((convertedFiles: FileUIPart[]) => {
+    try {
+      let convertedFiles: FileUIPart[]
       try {
-        const result = onSubmit({ text, files: convertedFiles }, event)
-
-        // Handle both sync and async onSubmit
-        if (result instanceof Promise) {
-          result
-            .then(() => {
-              clear()
-              if (usingProvider) {
-                controller.textInput.clear()
-              }
-            })
-            .catch(() => {
-              // Don't clear on error - user may want to retry
-            })
-        } else {
-          // Sync function completed without throwing, clear attachments
-          clear()
-          if (usingProvider) {
-            controller.textInput.clear()
-          }
+        convertedFiles = await Promise.all(
+          files.map(async ({ id, ...item }) => {
+            if (item.url?.startsWith('blob:')) {
+              return { ...item, url: await convertBlobUrlToDataUrl(item.url) }
+            }
+            return item
+          })
+        )
+      } catch {
+        if (mountedRef.current) {
+          onError?.({
+            code: 'file_read',
+            message: t('Failed to read attachments. Please try again.'),
+          })
         }
-      } catch (_error) {
-        // Don't clear on error - user may want to retry
+        return
       }
-    })
+      if (
+        !mountedRef.current ||
+        disabledRef.current ||
+        form.getAttribute('aria-disabled') === 'true'
+      ) {
+        return
+      }
+      try {
+        await onSubmit({ text, files: convertedFiles }, event)
+      } catch {
+        return
+      }
+      if (!mountedRef.current) return
+      for (const file of files) remove(file.id)
+      if (usingProvider) {
+        controller.textInput.clear()
+      } else if (new FormData(form).get('message') === text) {
+        form.reset()
+      }
+    } finally {
+      submittingRef.current = false
+      if (mountedRef.current) setSubmitting(false)
+    }
   }
 
   // Render with or without local provider
   const inner = (
     <>
-      <span aria-hidden='true' className='hidden' ref={anchorRef} />
       <input
         accept={accept}
         aria-label={t('Upload files')}
         className='hidden'
+        disabled={disabled}
         multiple={multiple}
         onChange={handleChange}
         ref={inputRef}
@@ -781,8 +793,11 @@ export const PromptInput = ({
         type='file'
       />
       <form
+        aria-busy={submitting}
+        aria-disabled={disabled}
         className={cn('w-full', className)}
         onSubmit={handleSubmit}
+        ref={formRef}
         {...props}
       >
         <InputGroup className={groupClassName}>{children}</InputGroup>
@@ -841,10 +856,7 @@ export const PromptInputTextarea = ({
       attachments.files.length > 0
     ) {
       e.preventDefault()
-      const lastAttachment =
-        attachments.files.length > 0
-          ? attachments.files[attachments.files.length - 1]
-          : undefined
+      const lastAttachment = attachments.files.at(-1)
       if (lastAttachment) {
         attachments.remove(lastAttachment.id)
       }
@@ -889,7 +901,10 @@ export const PromptInputTextarea = ({
 
   return (
     <InputGroupTextarea
-      className={cn('field-sizing-content max-h-48 min-h-16 break-all', className)}
+      className={cn(
+        'field-sizing-content max-h-48 min-h-16 break-all',
+        className
+      )}
       name='message'
       onCompositionEnd={() => setIsComposing(false)}
       onCompositionStart={() => setIsComposing(true)}
@@ -1138,6 +1153,7 @@ export const PromptInputSpeechButton = ({
       speechRecognition.onresult = (event) => {
         let finalTranscript = ''
 
+        // oxlint-disable-next-line unicorn/prefer-spread -- Speech results are array-like, not iterable.
         const results = Array.from(event.results)
 
         for (const result of results) {

@@ -26,6 +26,7 @@ export const MAX_LOADED_MESSAGE_CHARS = 40_000
 
 export const playgroundConfigSchema = z.object({
   model: z.string().optional(),
+  voice: z.string().optional(),
   group: z.string().optional(),
   temperature: z.number().optional(),
   top_p: z.number().optional(),
@@ -56,6 +57,22 @@ const messageStatusSchema = z.enum([
 const messageVersionSchema = z.object({
   id: z.string(),
   content: z.string(),
+  audio: z
+    .string()
+    .regex(/^data:audio\/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]+$/)
+    .optional(),
+  files: z
+    .array(
+      z.object({
+        type: z.literal('file'),
+        filename: z.string().optional(),
+        mediaType: z.string(),
+        url: z
+          .string()
+          .regex(/^data:[a-zA-Z0-9.+/-]+;base64,[a-zA-Z0-9+/]*={0,2}$/),
+      })
+    )
+    .optional(),
 })
 
 const sourceSchema = z.object({

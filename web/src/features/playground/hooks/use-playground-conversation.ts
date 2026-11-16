@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { FileUIPart } from 'ai'
 import { useCallback, useState } from 'react'
 
 import {
@@ -44,8 +45,8 @@ export function usePlaygroundConversation({
   )
 
   const handleSendMessage = useCallback(
-    (text: string) => {
-      const nextMessages = appendUserMessagePair(messages, text)
+    (text: string, files?: FileUIPart[]) => {
+      const nextMessages = appendUserMessagePair(messages, text, files)
       updateMessages(nextMessages)
       sendChat(nextMessages)
     },

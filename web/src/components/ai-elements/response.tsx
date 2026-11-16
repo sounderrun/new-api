@@ -19,7 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 'use client'
 
 import { memo, useLayoutEffect, useMemo, useRef } from 'react'
-import { getMarkdown, parseMarkdownToStructure } from 'stream-markdown-parser'
+import {
+  getMarkdown,
+  parseMarkdownToStructure,
+  type MarkdownToken,
+} from 'stream-markdown-parser'
 
 import { cn } from '@/lib/utils'
 
@@ -38,9 +42,26 @@ import type { ResponseProps } from './response-types'
 
 const DEFAULT_PARSER_ID = 'new-api-response'
 const MAX_PARSED_MARKDOWN_CHARS = 20_000
+const INLINE_IMAGE_DATA_PATTERN =
+  /(data:image\/(?:png|jpeg|gif|webp);base64,)[A-Za-z0-9+/]+={0,2}(?=[\s)>]|$)/gi
 type MarkdownInstance = ReturnType<typeof getMarkdown>
 
 const markdownByParserId = new Map<string, MarkdownInstance>()
+
+function getTokenTextLength(tokens: MarkdownToken[]): number {
+  return tokens.reduce(
+    (length, token) =>
+      length +
+      (token.children
+        ? getTokenTextLength(token.children)
+        : (token.content?.length ?? 0)),
+    0
+  )
+}
+
+function limitMarkdownTextTokens(tokens: MarkdownToken[]): MarkdownToken[] {
+  return getTokenTextLength(tokens) <= MAX_PARSED_MARKDOWN_CHARS ? tokens : []
+}
 
 function getCachedMarkdown(parserId: string): MarkdownInstance {
   const cached = markdownByParserId.get(parserId)
@@ -58,22 +79,27 @@ export const Response = memo((props: ResponseProps) => {
   const shouldAnimate = !isFinal
   const parserId = props.parserId ?? DEFAULT_PARSER_ID
   const markdown = getCachedMarkdown(parserId)
-  const shouldParseMarkdown = content.length <= MAX_PARSED_MARKDOWN_CHARS
   const fadeStateRef = useRef<FadeState | null>(null)
   if (fadeStateRef.current == null) {
     fadeStateRef.current = createFadeState()
   }
 
   const nodes = useMemo(() => {
-    if (!shouldParseMarkdown) {
+    const oversized = content.length > MAX_PARSED_MARKDOWN_CHARS
+    if (
+      oversized &&
+      content.replace(INLINE_IMAGE_DATA_PATTERN, '$1').length >
+        MAX_PARSED_MARKDOWN_CHARS
+    ) {
       return []
     }
 
     return parseMarkdownToStructure(content, markdown, {
       final: isFinal,
       validateLink: markdown.options.validateLink,
+      preTransformTokens: oversized ? limitMarkdownTextTokens : undefined,
     })
-  }, [content, isFinal, markdown, shouldParseMarkdown])
+  }, [content, isFinal, markdown])
   const parsedContent = useMemo(() => parseResponseContent(nodes), [nodes])
 
   let fadeRun: FadeRun | undefined

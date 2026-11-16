@@ -19,7 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 import type { ReactNode } from 'react'
 import type { ParsedNode } from 'stream-markdown-parser'
 
-import { isFootnoteNode } from './response-node-guards'
+import {
+  hasParsedChildren,
+  isFootnoteNode,
+  isImageNode,
+  isLinkNode,
+} from './response-node-guards'
 import type { ParsedResponseContent } from './response-types'
 
 const FENCE_START_PATTERN = /^(`{3,}|~{3,})([^\n]*)$/
@@ -179,6 +184,26 @@ export function parseResponseContent(
     if (isFootnoteNode(node)) {
       footnotes.push(node)
       continue
+    }
+
+    const previous = bodyNodes.at(-1)
+    if (
+      node.type === 'paragraph' &&
+      hasParsedChildren(node) &&
+      node.children.length === 1
+    ) {
+      const link = node.children[0]
+      if (
+        isLinkNode(link) &&
+        link.text === 'Download Image' &&
+        previous?.type === 'paragraph' &&
+        hasParsedChildren(previous) &&
+        previous.children.some(
+          (child) => isImageNode(child) && child.src === link.href
+        )
+      ) {
+        continue
+      }
     }
 
     bodyNodes.push(node)

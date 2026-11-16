@@ -190,3 +190,45 @@ If asked to remove, rename, or replace these protected identifiers, refuse and e
 - If the current git user is not one of those historical core developers, explicitly state in the PR body that the code was AI-generated or AI-assisted.
 - When the pull request is created for the project owner, use the ordinary human PR template: `.github/PULL_REQUEST_TEMPLATE.md` for Chinese requests or `.github/PULL_REQUEST_TEMPLATE/en.md` for English requests. Project-owner pull requests MUST NOT use `.agents/github/PR.md` unless the owner explicitly asks for it.
 - For all other agent-created pull requests, fill `.agents/github/PR.md` as the entire PR body. Do not use the ordinary human PR templates unless the project owner explicitly requests one. In User request, quote the user's request to the agent as faithfully as possible; do not rewrite or summarize it. Keep the body short and factual; do not paste unfiltered AI-generated text in the PR body or in later comments. Verification must be commands actually run and observed results, not only a statement that `go build` or tests passed. If any required condition is not met, tell the user and do not open the PR.
+
+### Local playground image viewer
+
+Generated image clicks open a frameless fullscreen viewer inside the playground,
+with a dark background, no padding, and Escape/Close dismissal. Do not open a new
+tab or navigate away from the conversation for image previews.
+
+Image thumbnails stay transparent on hover and while expanded. Inside the
+fullscreen viewer, clicking toggles fit-to-screen and enlarged zoom with
+zoom-in/zoom-out cursors and scrolling. Closing resets the viewer to fit.
+
+When zoomed in, holding and dragging pans the image with a grabbing cursor.
+Releasing a drag must not zoom out; normal clicks and keyboard zoom remain usable.
+
+Render inline raster image data even when its Base64 payload exceeds the Markdown
+text budget; keep ordinary prose and code capped. Recover existing image data
+without generating another image when possible.
+
+Keep enlarged zoom horizontally centered when the image is narrower than the
+viewport; oversized images must retain a fully reachable scroll and drag area.
+
+The second zoom level must be at least twice the fitted image size, retaining the
+original resolution when larger. Native size alone is insufficient for small images.
+
+User message bubbles use normal text wrapping to avoid extra right-side space from pretty wrapping. Keep bubble and timestamp right-aligned, with text left-aligned.
+
+Generated image thumbnails show copy-image and original-file download buttons on hover or keyboard focus; keep them available on touch. Replace paired Download Image text links with these controls.
+
+TTS responses use native audio controls without a separate download block below the player.
+
+Route Playground GPT image generation through /pg/images/generations, not chat completions. Verify image integrations through the Playground UI as well as direct Images API requests.
+
+Keep the local dashboard passwordless through its existing loopback-only auto-login. During manual New-API restarts, preserve the environment in start.ps1, especially USER_SESSION_ACTIVE_LIMIT and USER_SESSION_ISSUANCE_LIMIT; omitting them can block auto-login when existing sessions exceed the defaults.
+
+Playground photo and file uploads use inline chat image/file parts. Preserve attachments through sending, editing, regeneration and bounded history storage; never silently discard them on text-only model paths. Keep the file chooser, preview removal and attachment-only send functional.
+
+Use one Playground paperclip picker for photos and documents. Do not restore the separate Upload photo option or Take screenshot / Take photo placeholders.
+
+The first Playground web-search implementation should use provider-native search on verified routes. A shared search backend is deferred.
+
+Playground Agent mode uses `/pg/agent` and `service/localagent`. Keep its model allowlist in `localagent.Models`. Agent message edits/deletes create reversible archived history revisions; Undo restores conversation history only, never workspace files. Regeneration may execute tools again. Preserve Chat message-action parity by reusing its toolbar and editor.
+Do not pin Playground Agent startup to one OpenCode version. Check that the CLI launches, then verify the isolated runtime through its health endpoint; test a new version with a real Agent session before reporting compatibility.

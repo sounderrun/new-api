@@ -393,7 +393,44 @@ export function saveMessages(messages: Message[]): void {
   try {
     const trimmed = trimMessages(messages)
     const parsed = messagesSchema.parse(trimmed) as Message[]
-    writeStoredValue(STORAGE_KEYS.MESSAGES, parsed)
+    // shortcut: audio shares the 1 MB history budget; use IndexedDB for larger recordings.
+    let storedSize = JSON.stringify({
+      version: STORAGE_VERSION,
+      data: parsed,
+    }).length
+    let stored = parsed.map((message) => ({
+      ...message,
+      versions: message.versions.map((version) => {
+        if (storedSize <= MAX_STORED_MESSAGES_BYTES || !version.audio) {
+          return version
+        }
+        storedSize -= JSON.stringify({ audio: version.audio }).length - 1
+        const { audio: _audio, ...textVersion } = version
+        return textVersion
+      }),
+    }))
+    if (
+      parsed.some((message) =>
+        message.versions.some((version) => version.files?.length)
+      )
+    ) {
+      // shortcut: attachments share the 1 MB history budget; use IndexedDB for larger histories.
+      while (
+        stored.length &&
+        JSON.stringify({ version: STORAGE_VERSION, data: stored }).length >
+          MAX_STORED_MESSAGES_BYTES
+      ) {
+        const nextTurn = stored.findIndex(
+          (message, index) => index > 0 && message.from === 'user'
+        )
+        stored = nextTurn === -1 ? [] : stored.slice(nextTurn)
+      }
+      if (stored[0]?.from === 'assistant') {
+        const firstTurn = stored.findIndex((message) => message.from === 'user')
+        stored = firstTurn === -1 ? [] : stored.slice(firstTurn)
+      }
+    }
+    writeStoredValue(STORAGE_KEYS.MESSAGES, stored)
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Failed to save messages:', error)

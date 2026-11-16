@@ -226,3 +226,11 @@
 - **2026-01-31**：在 3.2 中补充「类型检查」要求：改动 TS/TSX 后须执行 typecheck 并修复至无错。
 - **2026-06-21**：在 3.2 中补充「Lint 检查」要求：完成代码改动前须修复所涉及文件的所有 lint error。
 - **2026-09-06**：明确组件复用的强制检索流程、业务封装优先级、新增条件、常用入口及审查要求。
+
+Playground Agent message controls reuse `MessageActions` and `PlaygroundMessageEditor`. Keep edit drafts above the Context/Changes panel layout so toggling panels preserves unsaved text. History mutations select the replacement session returned by the bridge, including recoverable error responses; retry pending activation without admitting another prompt. Undo restores messages only, not workspace files.
+
+Agent approval cards use a split Allow once button and dropdown. The explicit Auto choice must approve the current request first and enable session Auto only after that approval succeeds. Show the patch preview from runtime metadata.files.
+
+For local UI delivery, verify the running gateway serves the new frontend and inspect it in a freshly loaded browser before reporting the feature as live. A successful build alone does not update an already running gateway or an open browser tab.
+
+When a user reports that a deployed UI change is missing, inspect the affected existing tab at its exact URL and compare its loaded entry bundle with the server response. Verify the fix in that tab; a separate localhost test tab is not a substitute.

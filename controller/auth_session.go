@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"net"
 	"net/http"
 	"strings"
 
@@ -38,6 +39,31 @@ func RefreshAuth(c *gin.Context) {
 
 // localAutoLogin issues a real login session for user 1 without credentials.
 func localAutoLogin(c *gin.Context) {
+	peer, _, peerErr := net.SplitHostPort(c.Request.RemoteAddr)
+	peerIP := net.ParseIP(peer)
+	host, _, hostErr := net.SplitHostPort(c.Request.Host)
+	if hostErr != nil {
+		host = strings.Trim(c.Request.Host, "[]")
+	}
+	hostIP := net.ParseIP(host)
+	if peerErr != nil || peerIP == nil || !peerIP.IsLoopback() ||
+		(!strings.EqualFold(host, "localhost") && (hostIP == nil || !hostIP.IsLoopback())) ||
+		strings.EqualFold(c.GetHeader("Sec-Fetch-Site"), "cross-site") || len(c.Request.Header.Values("Origin")) > 1 {
+		writeAuthSessionError(c, service.ErrRefreshTokenInvalid)
+		return
+	}
+	if origin := c.GetHeader("Origin"); origin != "" {
+		scheme := "http"
+		if c.Request.TLS != nil {
+			scheme = "https"
+		}
+		normalized, err := common.NormalizeOrigin(origin)
+		expected, expectedErr := common.NormalizeOrigin(scheme + "://" + c.Request.Host)
+		if err != nil || expectedErr != nil || normalized != expected {
+			writeAuthSessionError(c, service.ErrRefreshTokenInvalid)
+			return
+		}
+	}
 	user, err := model.GetUserById(1, false)
 	if err != nil {
 		writeAuthSessionError(c, service.ErrRefreshTokenInvalid)

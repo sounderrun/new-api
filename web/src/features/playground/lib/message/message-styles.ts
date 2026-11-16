@@ -58,7 +58,6 @@ export function getMessageContentStyles() {
     // Cap user bubble width so it does not look like a banner
     'group-[.is-user]:max-w-[85%]',
     'sm:group-[.is-user]:max-w-[62ch]',
-    'md:group-[.is-user]:max-w-[68ch]',
-    'lg:group-[.is-user]:max-w-[72ch]',
+    'md:group-[.is-user]:max-w-[67ch]',
   ].join(' ')
 }

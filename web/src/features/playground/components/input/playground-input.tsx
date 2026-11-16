@@ -16,17 +16,22 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { FileUIPart } from 'ai'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import {
   PromptInput,
   PromptInputFooter,
+  PromptInputAttachment,
+  PromptInputAttachments,
   PromptInputTextarea,
   type PromptInputMessage,
 } from '@/components/ai-elements/prompt-input'
 
-import { getSubmittableInputText } from '../../lib'
+import { FILE_ACCEPT, getSubmittableInputText } from '../../lib'
+import { isSpeechModel } from '../../lib/streaming/speech'
 import type {
   ModelOption,
   GroupOption,
@@ -38,7 +43,7 @@ import { PlaygroundInputTools } from './playground-input-tools'
 
 interface PlaygroundInputProps {
   config: PlaygroundConfig
-  onSubmit: (text: string) => void
+  onSubmit: (text: string, files?: FileUIPart[]) => void
   onStop?: () => void
   disabled?: boolean
   isGenerating?: boolean
@@ -87,18 +92,57 @@ export function PlaygroundInput({
   const handleSubmit = (message: PromptInputMessage) => {
     const submittableText = getSubmittableInputText(message, disabled)
 
-    if (!submittableText) return
-    onSubmit(submittableText)
-    setText('')
+    if (submittableText === null) throw new Error('Submission unavailable')
+    if (
+      message.files?.length &&
+      (isSpeechModel(config.model) || config.model.startsWith('gpt-image-'))
+    ) {
+      toast.error(t('Attachments are not supported by this model.'))
+      throw new Error('Attachments are not supported by this model.')
+    }
+    const files = message.files?.map((file) => {
+      if (file.mediaType && file.mediaType !== 'application/octet-stream') {
+        return file
+      }
+      const extension = file.filename?.split('.').at(-1)?.toLowerCase()
+      const mediaTypes: Record<string, string> = {
+        pdf: 'application/pdf',
+        png: 'image/png',
+        jpg: 'image/jpeg',
+        jpeg: 'image/jpeg',
+        webp: 'image/webp',
+        gif: 'image/gif',
+        json: 'application/json',
+      }
+      const mediaType = mediaTypes[extension ?? ''] ?? 'text/plain'
+      return {
+        ...file,
+        mediaType,
+        url: file.url.replace(/^data:[^;]*;/, `data:${mediaType};`),
+      }
+    })
+    onSubmit(submittableText, files)
+    setText((current) => (current === (message.text ?? '') ? '' : current))
   }
 
   return (
     <div className='grid shrink-0 gap-4 px-1 md:pb-4'>
       <PromptInput
+        accept={FILE_ACCEPT}
+        multiple
+        maxFiles={5}
+        maxFileSize={10 * 1024 * 1024}
+        disabled={disabled}
+        onError={(error) => toast.error(error.message)}
         className='relative'
         groupClassName='bg-background/95 dark:bg-background/80 border-border/70 shadow-[0_18px_60px_-32px_rgba(0,0,0,0.65)] ring-1 ring-foreground/5 rounded-xl overflow-hidden transition-all duration-200 focus-within:border-primary/45 focus-within:ring-primary/15 focus-within:shadow-[0_22px_70px_-34px_rgba(0,0,0,0.75)]'
         onSubmit={handleSubmit}
       >
+        <PromptInputAttachments>
+          {(attachment) => (
+            <PromptInputAttachment data={attachment} className='m-2 max-w-64' />
+          )}
+        </PromptInputAttachments>
         <PromptInputTextarea
           autoComplete='off'
           autoCorrect='off'
@@ -110,6 +154,11 @@ export function PlaygroundInput({
           placeholder={t('Ask anything')}
           value={text}
         />
+        <p className='text-muted-foreground px-5 pb-2 text-xs'>
+          {t(
+            'Photos, PDF or text files. Up to 5 files, 10 MB each. Attachments share the 1 MB saved-history limit.'
+          )}
+        </p>
 
         <PromptInputFooter className='border-border/60 bg-muted/20 dark:bg-muted/10 border-t px-3 py-2.5 backdrop-blur'>
           <PlaygroundInputControls

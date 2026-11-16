@@ -51,6 +51,7 @@ import {
   PLAYGROUND_PARAMETER_PANEL_SCROLL_CLASS,
   type PlaygroundParameterKey,
 } from '../../lib/parameters/playground-parameters'
+import { isSpeechModel } from '../../lib/streaming/speech'
 import type { ParameterEnabled, PlaygroundConfig } from '../../types'
 
 type PlaygroundParameterPanelProps = {
@@ -80,6 +81,20 @@ function PlaygroundParameterContent({
   parameterEnabled,
 }: PlaygroundParameterContentProps) {
   const { t } = useTranslation()
+
+  if (isSpeechModel(config.model)) {
+    return (
+      <div className={cn('grid gap-2', compact ? 'px-4 pb-4' : 'p-1')}>
+        <label htmlFor='playground-voice'>{t('Voice')}</label>
+        <Input
+          id='playground-voice'
+          value={config.voice ?? 'alloy'}
+          disabled={disabled}
+          onChange={(event) => onConfigChange('voice', event.target.value)}
+        />
+      </div>
+    )
+  }
 
   const updateParameterConfig = (
     key: PlaygroundParameterKey,
@@ -198,9 +213,11 @@ function PlaygroundParameterContent({
 export function PlaygroundParameterPanel(props: PlaygroundParameterPanelProps) {
   const { t } = useTranslation()
   const isMobile = useIsMobile()
-  const activeCount = PLAYGROUND_PARAMETER_CONTROLS.filter(
-    (control) => props.parameterEnabled[control.key]
-  ).length
+  const activeCount = isSpeechModel(props.config.model)
+    ? 1
+    : PLAYGROUND_PARAMETER_CONTROLS.filter(
+        (control) => props.parameterEnabled[control.key]
+      ).length
 
   const trigger = (
     <PromptInputButton

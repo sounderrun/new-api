@@ -21,7 +21,7 @@ import { useTranslation } from 'react-i18next'
 
 import { handleServerError } from '@/lib/handle-server-error'
 
-import { sendChatCompletion } from '../api'
+import { sendChatCompletion, sendImageGeneration, sendSpeech } from '../api'
 import { ERROR_MESSAGES } from '../constants'
 import {
   applyStreamingChunk,
@@ -35,6 +35,11 @@ import {
   isAssistantMessageFinal,
   isAssistantMessagePending,
 } from '../lib'
+import {
+  getMessageContent,
+  getCurrentVersion,
+} from '../lib/message/message-utils'
+import { isSpeechModel } from '../lib/streaming/speech'
 import type { Message, PlaygroundConfig, ParameterEnabled } from '../types'
 import { useStreamRequest } from './use-stream-request'
 
@@ -292,6 +297,56 @@ export function useChatHandler({
 
       try {
         setIsRequesting(true)
+        if (
+          isSpeechModel(config.model) ||
+          config.model.startsWith('gpt-image-')
+        ) {
+          const speech = isSpeechModel(config.model)
+          const userMessage = [...messages]
+            .reverse()
+            .find((message) => message.from === 'user')
+          const input = userMessage ? getMessageContent(userMessage) : ''
+          if (userMessage && getCurrentVersion(userMessage).files?.length) {
+            throw new Error(t('Attachments are not supported by this model.'))
+          }
+          if (!input.trim()) throw new Error(ERROR_MESSAGES.API_REQUEST_ERROR)
+          const generated = speech
+            ? await sendSpeech(
+                {
+                  model: config.model,
+                  group: config.group,
+                  input,
+                  voice: config.voice?.trim() || 'alloy',
+                },
+                abortController.signal
+              )
+            : await sendImageGeneration(
+                { model: config.model, group: config.group, prompt: input },
+                abortController.signal
+              )
+          if (
+            abortController.signal.aborted ||
+            requestGenerationRef.current !== generation
+          ) {
+            return
+          }
+          onMessageUpdate((prev) => {
+            if (requestGenerationRef.current !== generation) return prev
+            return updateLastAssistantMessage(prev, (message) =>
+              completeAssistantMessage({
+                ...message,
+                versions: [
+                  {
+                    ...getCurrentVersion(message),
+                    content: speech ? t('Generated audio') : generated,
+                    ...(speech ? { audio: generated } : {}),
+                  },
+                ],
+              })
+            )
+          })
+          return
+        }
         const response = await sendChatCompletion(
           payload,
           abortController.signal
@@ -343,19 +398,24 @@ export function useChatHandler({
       discardPendingStreamUpdates,
       onMessageUpdate,
       handleStreamError,
+      t,
     ]
   )
 
   // Send chat request (stream or non-stream based on config)
   const sendChat = useCallback(
     (messages: Message[]) => {
-      if (config.stream) {
+      if (
+        config.stream &&
+        !isSpeechModel(config.model) &&
+        !config.model.startsWith('gpt-image-')
+      ) {
         sendStreamingChat(messages)
       } else {
         sendNonStreamingChat(messages)
       }
     },
-    [config.stream, sendStreamingChat, sendNonStreamingChat]
+    [config.stream, config.model, sendStreamingChat, sendNonStreamingChat]
   )
 
   // Stop generation

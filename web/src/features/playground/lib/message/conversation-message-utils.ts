@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { MESSAGE_ROLES } from '../../constants'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -35,6 +34,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { FileUIPart } from 'ai'
+
+import { MESSAGE_ROLES } from '../../constants'
 import type { Message } from '../../types'
 import {
   createLoadingAssistantMessage,
@@ -56,13 +58,14 @@ type ChatMessageRenderState = {
 
 export function appendUserMessagePair(
   messages: Message[],
-  content: string
+  content: string,
+  files?: FileUIPart[]
 ): Message[] {
   const submittedAt = Date.now()
 
   return [
     ...messages,
-    createUserMessage(content, submittedAt),
+    createUserMessage(content, submittedAt, files),
     createLoadingAssistantMessage(submittedAt),
   ]
 }

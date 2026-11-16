@@ -28,6 +28,7 @@ import { getMessageEditorState } from '../../lib'
 import type { Message } from '../../types'
 
 type PlaygroundMessageEditorProps = {
+  isSaving?: boolean
   editText: string
   message: Message
   onCancelEdit?: (open: boolean) => void
@@ -38,6 +39,7 @@ type PlaygroundMessageEditorProps = {
 }
 
 export function PlaygroundMessageEditor({
+  isSaving = false,
   editText,
   message,
   onCancelEdit,
@@ -48,11 +50,12 @@ export function PlaygroundMessageEditor({
 }: PlaygroundMessageEditorProps) {
   const { t } = useTranslation()
   const [showLeaveDialog, setShowLeaveDialog] = useState(false)
-  const { canSave, hasChanged, showSaveAndSubmit } = getMessageEditorState(
-    message,
-    editText,
-    originalText
-  )
+  const {
+    canSave: hasSaveableChanges,
+    hasChanged,
+    showSaveAndSubmit,
+  } = getMessageEditorState(message, editText, originalText)
+  const canSave = hasSaveableChanges && !isSaving
 
   useEffect(() => {
     if (!hasChanged) return
@@ -73,6 +76,7 @@ export function PlaygroundMessageEditor({
   }
 
   const handleCancel = () => {
+    if (isSaving) return
     if (hasChanged) {
       setShowLeaveDialog(true)
       return
@@ -82,6 +86,7 @@ export function PlaygroundMessageEditor({
   }
 
   const handleKeyDown = (event: KeyboardEvent) => {
+    if (isSaving) return
     if (event.key === 'Escape') {
       event.preventDefault()
       if (showLeaveDialog) return
@@ -129,6 +134,7 @@ export function PlaygroundMessageEditor({
       {hasChanged && (
         <Button
           aria-label={t('Reset')}
+          disabled={isSaving}
           onClick={() => onEditTextChange(originalText)}
           size='icon-sm'
           type='button'
@@ -140,6 +146,7 @@ export function PlaygroundMessageEditor({
 
       <Button
         aria-label={t('Cancel')}
+        disabled={isSaving}
         onClick={handleCancel}
         size='icon-sm'
         type='button'
@@ -159,6 +166,7 @@ export function PlaygroundMessageEditor({
         language='markdown'
         onChange={onEditTextChange}
         onKeyDown={handleKeyDown}
+        readOnly={isSaving}
         rows={8}
         title={
           <span className='inline-flex items-center gap-2'>

@@ -155,6 +155,75 @@ describe('Response video playback', () => {
 })
 
 describe('Response image preview', () => {
+  const largeImage = `data:image/png;base64,${'A'.repeat(2_200_000)}`
+
+  test.each([true, false])(
+    'renders a large embedded image with surrounding Markdown when final=%s',
+    async (final) => {
+      const user = userEvent.setup()
+      render(
+        <Response
+          final={final}
+        >{`**Here you go!**\n\n![Generated image](${largeImage})`}</Response>
+      )
+      expect(screen.getByText('Here you go!').tagName).toBe('STRONG')
+      expect(
+        screen.getByRole('img', { name: 'Generated image' })
+      ).toHaveAttribute('src', largeImage)
+      await user.click(screen.getByRole('button', { name: 'Image Preview' }))
+      expect(
+        within(screen.getByRole('dialog')).getByRole('img')
+      ).toHaveAttribute('src', largeImage)
+    }
+  )
+
+  test('renders multiple embedded images without counting their payloads as text', () => {
+    render(
+      <Response>{`![First](${largeImage})\n\n![Second](${largeImage})`}</Response>
+    )
+    expect(screen.getAllByRole('img')).toHaveLength(2)
+  })
+
+  test('renders the image when a large streamed data URI finishes', () => {
+    const { rerender } = render(
+      <Response final={false}>{`![Image](${largeImage}`}</Response>
+    )
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    rerender(<Response final>{`![Image](${largeImage})`}</Response>)
+    expect(screen.getByRole('img', { name: 'Image' })).toHaveAttribute(
+      'src',
+      largeImage
+    )
+  })
+
+  test.each([
+    { label: 'without an image', suffix: '' },
+    { label: 'with an image', suffix: `\n\n![Image](${largeImage})` },
+  ])(
+    'retains the plain-text fallback for oversized prose $label',
+    ({ suffix }) => {
+      const content = `**Long prose** ${'x'.repeat(20_000)}${suffix}`
+      const { container } = render(<Response>{content}</Response>)
+      expect(container.textContent).toBe(content)
+      expect(container.querySelector('strong')).not.toBeInTheDocument()
+      expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    }
+  )
+
+  test.each(['inline', 'fenced'])(
+    'keeps large image data in %s code as capped plain text',
+    (kind) => {
+      const content =
+        kind === 'inline'
+          ? `\`${largeImage}\``
+          : `\`\`\`text\n${largeImage}\n\`\`\``
+      const { container } = render(<Response>{content}</Response>)
+      expect(container.textContent).toBe(content)
+      expect(container.querySelector('code')).not.toBeInTheDocument()
+      expect(screen.queryByRole('img')).not.toBeInTheDocument()
+    }
+  )
+
   test.each(['', '*', '**', '~~'])(
     'preserves linked image navigation inside %s formatting',
     (format) => {
@@ -187,6 +256,17 @@ describe('Response image preview', () => {
     expect(
       within(dialog).getByRole('img', { name: 'Generated portrait' })
     ).toHaveAttribute('src', 'https://example.com/portrait.png')
+    expect(dialog).toHaveClass(
+      'inset-0',
+      'h-dvh',
+      'max-w-none',
+      'rounded-none',
+      'bg-black',
+      'p-0'
+    )
+    expect(
+      within(dialog).getByRole('img', { name: 'Generated portrait' })
+    ).toHaveClass('h-full', 'w-full', 'object-contain')
 
     await user.keyboard('{Escape}')
     await waitFor(() =>
@@ -204,6 +284,165 @@ describe('Response image preview', () => {
     )
     expect(trigger).toHaveFocus()
   })
+
+  test('toggles original-size zoom by click and keyboard and resets it when reopened', async () => {
+    const user = userEvent.setup()
+    render(
+      <Response>
+        ![Generated portrait](https://example.com/portrait.png)
+      </Response>
+    )
+    const trigger = screen.getByRole('button', { name: 'Image Preview' })
+    expect(trigger).not.toHaveClass('dark:hover:bg-muted/50')
+    expect(trigger).not.toHaveClass('aria-expanded:bg-muted')
+    await user.click(trigger)
+    const zoom = await screen.findByRole('button', {
+      name: /^Zoom$/,
+    })
+    expect(zoom).toHaveAttribute('aria-pressed', 'false')
+    expect(zoom).toHaveClass('cursor-zoom-in')
+
+    await user.click(zoom)
+    expect(zoom).toHaveAttribute('aria-pressed', 'true')
+    expect(zoom).toHaveClass('cursor-zoom-out')
+    expect(zoom).toHaveClass('mx-auto')
+    expect(within(zoom).getByRole('img')).toHaveClass('max-w-none')
+
+    await user.keyboard(' ')
+    expect(zoom).toHaveAttribute('aria-pressed', 'false')
+    expect(within(zoom).getByRole('img')).toHaveClass('object-contain')
+
+    await user.click(zoom)
+    await user.keyboard('{Escape}')
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+    await user.click(trigger)
+    expect(screen.getByRole('button', { name: /^Zoom$/ })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    )
+  })
+
+  test.each([
+    {
+      width: 1024,
+      height: 1024,
+      viewportWidth: 1920,
+      viewportHeight: 900,
+      expected: 1800,
+    },
+    {
+      width: 4096,
+      height: 4096,
+      viewportWidth: 1920,
+      viewportHeight: 900,
+      expected: 4096,
+    },
+    {
+      width: 1600,
+      height: 900,
+      viewportWidth: 800,
+      viewportHeight: 450,
+      expected: 1600,
+    },
+    {
+      width: 800,
+      height: 200,
+      viewportWidth: 1920,
+      viewportHeight: 900,
+      expected: 3840,
+    },
+  ])(
+    'zooms $width x $height images to at least twice their fitted size',
+    async ({ width, height, viewportWidth, viewportHeight, expected }) => {
+      const user = userEvent.setup()
+      render(<Response>![Portrait](https://example.com/portrait.png)</Response>)
+      await user.click(screen.getByRole('button', { name: 'Image Preview' }))
+      const zoom = screen.getByRole('button', { name: /^Zoom$/ })
+      const image = within(zoom).getByRole('img')
+      Object.defineProperties(zoom, {
+        clientWidth: { value: viewportWidth },
+        clientHeight: { value: viewportHeight },
+        setPointerCapture: { value: vi.fn() },
+        hasPointerCapture: { value: () => false },
+      })
+      Object.defineProperties(image, {
+        naturalWidth: { value: width },
+        naturalHeight: { value: height },
+      })
+      await user.click(zoom)
+      expect(image).toHaveStyle({ width: `${expected}px` })
+      await user.click(zoom)
+      expect(image.style.width).toBe('')
+    }
+  )
+
+  test('drags the zoomed image without zooming out and keeps normal clicks working', async () => {
+    const user = userEvent.setup()
+    render(<Response>![Portrait](https://example.com/portrait.png)</Response>)
+    await user.click(screen.getByRole('button', { name: 'Image Preview' }))
+    const zoom = screen.getByRole('button', { name: /^Zoom$/ })
+    await user.click(zoom)
+    const scroller = zoom.parentElement
+    if (!scroller) throw new Error('Missing image scroll viewport')
+    scroller.scrollLeft = 100
+    scroller.scrollTop = 150
+    Object.defineProperties(zoom, {
+      setPointerCapture: { value: vi.fn() },
+      releasePointerCapture: { value: vi.fn() },
+      hasPointerCapture: { value: () => true },
+    })
+    expect(within(zoom).getByRole('img')).toHaveAttribute('draggable', 'false')
+    await user.pointer([
+      {
+        target: zoom,
+        keys: '[MouseLeft>]',
+        coords: { clientX: 200, clientY: 200 },
+      },
+      { coords: { clientX: 120, clientY: 140 } },
+      { keys: '[/MouseLeft]' },
+    ])
+    expect(scroller.scrollLeft).toBe(180)
+    expect(scroller.scrollTop).toBe(210)
+    expect(zoom).toHaveAttribute('aria-pressed', 'true')
+
+    await user.click(zoom)
+    expect(zoom).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  test.each(['pointercancel', 'lostpointercapture'])(
+    'stops panning after %s',
+    async (eventType) => {
+      const user = userEvent.setup()
+      render(<Response>![Portrait](https://example.com/portrait.png)</Response>)
+      await user.click(screen.getByRole('button', { name: 'Image Preview' }))
+      const zoom = screen.getByRole('button', { name: /^Zoom$/ })
+      await user.click(zoom)
+      let capturedPointer = 0
+      Object.defineProperty(zoom, 'setPointerCapture', {
+        value: (pointerId: number) => {
+          capturedPointer = pointerId
+        },
+      })
+      const scroller = zoom.parentElement
+      if (!scroller) throw new Error('Missing image scroll viewport')
+      scroller.scrollLeft = 100
+      scroller.scrollTop = 150
+      await user.pointer({
+        target: zoom,
+        keys: '[MouseLeft>]',
+        coords: { clientX: 200, clientY: 200 },
+      })
+      const event = new Event(eventType, { bubbles: true })
+      Object.defineProperty(event, 'pointerId', { value: capturedPointer })
+      fireEvent(zoom, event)
+      await user.pointer({ coords: { clientX: 120, clientY: 140 } })
+      expect(scroller.scrollLeft).toBe(100)
+      expect(scroller.scrollTop).toBe(150)
+      expect(zoom).toHaveAttribute('aria-pressed', 'true')
+    }
+  )
 
   test('retains the unavailable-image fallback without an empty preview', () => {
     render(

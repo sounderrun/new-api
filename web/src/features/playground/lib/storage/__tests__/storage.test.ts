@@ -22,6 +22,8 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { STORAGE_KEYS } from '../../../constants'
 import type { Message } from '../../../types'
+import { appendUserMessagePair } from '../../message/conversation-message-utils'
+import { formatMessageForAPI } from '../../message/message-utils'
 import {
   clearPlaygroundData,
   loadConfig,
@@ -39,6 +41,36 @@ const messages: Message[] = [
     versions: [{ id: 'a-version', content: 'Account A private chat' }],
   },
 ]
+
+test('speech survives reload without truncation by the text budget', () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'A', role: 1 })
+  const audio = `data:audio/mpeg;base64,${'A'.repeat(80_000)}`
+  const speech: Message = {
+    key: 'speech',
+    from: 'assistant',
+    versions: [{ id: 'v', content: 'Generated audio', audio }],
+    status: 'complete',
+  }
+  saveMessages([...messages, speech])
+  expect(loadMessages()).toEqual([...messages, speech])
+})
+
+test('oversized speech keeps the transcript and playable in-memory result without wiping history on reload', () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'A', role: 1 })
+  const audio = `data:audio/mpeg;base64,${'A'.repeat(1_100_000)}`
+  const speech: Message = {
+    key: 'speech',
+    from: 'assistant',
+    versions: [{ id: 'v', content: 'Generated audio', audio }],
+    status: 'complete',
+  }
+  saveMessages([...messages, speech])
+  expect(loadMessages()).toEqual([
+    ...messages,
+    { ...speech, versions: [{ id: 'v', content: 'Generated audio' }] },
+  ])
+  expect(speech.versions[0].audio).toBe(audio)
+})
 
 beforeEach(() => {
   localStorage.clear()
@@ -106,4 +138,80 @@ test('storage calls without a signed-in user do not persist shared data', () => 
   expect(loadMessages()).toBeNull()
   expect(loadParameterEnabled()).toEqual({})
   expect(localStorage.length).toBe(0)
+})
+
+test('attached photos and documents survive reload without text-budget truncation', () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'A', role: 1 })
+  const files = [
+    {
+      type: 'file' as const,
+      filename: 'photo.png',
+      mediaType: 'image/png',
+      url: `data:image/png;base64,${'A'.repeat(80_000)}`,
+    },
+    {
+      type: 'file' as const,
+      filename: 'notes.txt',
+      mediaType: 'text/plain',
+      url: 'data:text/plain;base64,bm90ZXM=',
+    },
+  ]
+  const [message] = appendUserMessagePair([], '', files)
+
+  saveMessages([message])
+  const reloaded = loadMessages()
+
+  expect(reloaded).toEqual([message])
+  if (!reloaded) throw new Error('Expected stored attachment')
+  expect(formatMessageForAPI(reloaded[0])).toEqual(formatMessageForAPI(message))
+})
+
+test('attachment budget eviction removes complete older turns while preserving newer file data', () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'A', role: 1 })
+  const [older] = appendUserMessagePair([], 'Older attached turn', [
+    {
+      type: 'file',
+      filename: 'older.pdf',
+      mediaType: 'application/pdf',
+      url: `data:application/pdf;base64,${'A'.repeat(600_000)}`,
+    },
+  ])
+  const [newer] = appendUserMessagePair([], 'Newer attached turn', [
+    {
+      type: 'file',
+      filename: 'newer.pdf',
+      mediaType: 'application/pdf',
+      url: `data:application/pdf;base64,${'B'.repeat(600_000)}`,
+    },
+  ])
+  const reply: Message = {
+    key: 'reply',
+    from: 'assistant',
+    versions: [{ id: 'reply-v', content: 'Older reply' }],
+  }
+
+  saveMessages([older, reply, newer])
+
+  expect(loadMessages()).toEqual([newer])
+  expect(older.versions[0].files?.[0].url).toBe(
+    `data:application/pdf;base64,${'A'.repeat(600_000)}`
+  )
+})
+
+test('an oversized attached turn is not saved as misleading text or an orphan reply', () => {
+  useAuthStore.getState().auth.setUser({ id: 1, username: 'A', role: 1 })
+  const url = `data:application/pdf;base64,${'A'.repeat(1_100_000)}`
+  const [oversized] = appendUserMessagePair([], 'Summarize this document', [
+    { type: 'file', filename: 'large.pdf', mediaType: 'application/pdf', url },
+  ])
+  const reply: Message = {
+    key: 'reply',
+    from: 'assistant',
+    versions: [{ id: 'reply-v', content: 'Its summary' }],
+  }
+
+  saveMessages([...messages, oversized, reply])
+
+  expect(loadMessages()).toEqual([])
+  expect(oversized.versions[0].files?.[0].url).toBe(url)
 })

@@ -80,6 +80,8 @@ export function PlaygroundMessageContent({
     sources,
   } = getMessageContentState(message, versionContent)
   const isError = isErrorMessage(message)
+  const audio = message.versions[0]?.audio
+  const files = message.versions[0]?.files
   const isMessageFinal =
     message.status !== MESSAGE_STATUS.LOADING &&
     message.status !== MESSAGE_STATUS.STREAMING
@@ -134,30 +136,69 @@ export function PlaygroundMessageContent({
         </>
       )}
 
-      {!isError && showMessageContent && (
+      {!isError && (showMessageContent || Boolean(files?.length)) && (
         <>
-          {isSourceVisible ? (
-            <CodeBlock
-              code={versionContent}
-              className='my-0 group-[.is-assistant]:w-full group-[.is-assistant]:max-w-[78ch]'
-              collapsedLines={24}
-              defaultCollapsed={false}
-              language='markdown'
-              maxExpandedLines={48}
-              showLineNumbers
-              showToolbar
-              title={t('Raw response')}
-            >
-              <CodeBlockCopyButton />
-            </CodeBlock>
-          ) : (
-            <MessageContent
-              variant='flat'
-              className={cn(getMessageContentStyles())}
-            >
-              <Response final={isMessageFinal}>{displayContent}</Response>
-            </MessageContent>
+          {files?.length ? (
+            <div className='flex max-w-full flex-wrap gap-2 py-2'>
+              {files.map((file) => (
+                <a
+                  className='border-border bg-background grid max-w-64 gap-2 rounded-lg border p-2 text-sm underline-offset-4 hover:underline'
+                  download={file.filename || 'attachment'}
+                  href={file.url}
+                  key={`${file.filename}-${file.url}`}
+                >
+                  {file.mediaType.startsWith('image/') && (
+                    <img
+                      alt={file.filename || t('Image')}
+                      className='max-h-48 max-w-full rounded object-contain'
+                      src={file.url}
+                    />
+                  )}
+                  <span className='truncate'>{file.filename || t('File')}</span>
+                </a>
+              ))}
+            </div>
+          ) : null}
+          {audio && !isSourceVisible && (
+            <div className='grid w-full max-w-md gap-2 py-2'>
+              <audio
+                aria-label={t('Generated audio')}
+                src={audio}
+                controls
+                preload='metadata'
+                className='w-full'
+              />
+            </div>
           )}
+          {showMessageContent &&
+            (!audio || isSourceVisible) &&
+            (isSourceVisible ? (
+              <CodeBlock
+                code={versionContent}
+                className='my-0 group-[.is-assistant]:w-full group-[.is-assistant]:max-w-[78ch]'
+                collapsedLines={24}
+                defaultCollapsed={false}
+                language='markdown'
+                maxExpandedLines={48}
+                showLineNumbers
+                showToolbar
+                title={t('Raw response')}
+              >
+                <CodeBlockCopyButton />
+              </CodeBlock>
+            ) : (
+              <MessageContent
+                variant='flat'
+                className={cn(getMessageContentStyles())}
+              >
+                <Response
+                  className={message.from === 'user' ? 'text-wrap' : undefined}
+                  final={isMessageFinal}
+                >
+                  {displayContent}
+                </Response>
+              </MessageContent>
+            ))}
           <MessageMetadata alignment={alignment} message={message} />
           {actions}
         </>

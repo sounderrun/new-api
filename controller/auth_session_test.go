@@ -16,6 +16,46 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestLocalAutoLoginTrustBoundary(t *testing.T) {
+	previousDB, previousRedis := model.DB, common.RedisEnabled
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}))
+	model.DB, common.RedisEnabled = db, false
+	t.Cleanup(func() { model.DB, common.RedisEnabled = previousDB, previousRedis })
+	require.NoError(t, db.Create(&model.User{
+		Id: 1, Username: "local-owner", Password: "unused", Role: common.RoleRootUser,
+		Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1,
+	}).Error)
+	for _, test := range []struct {
+		name, peer, host, origin, fetchSite string
+		want                                int
+	}{
+		{"localhost", "127.0.0.1:1234", "localhost:3000", "http://localhost:3000", "same-origin", http.StatusOK},
+		{"IPv6", "[::1]:1234", "[::1]:3000", "http://[::1]:3000", "same-origin", http.StatusOK},
+		{"remote peer with spoofed forwarding", "192.0.2.1:1234", "localhost:3000", "http://localhost:3000", "same-origin", http.StatusUnauthorized},
+		{"DNS rebinding host", "127.0.0.1:1234", "attacker.example:3000", "http://attacker.example:3000", "same-origin", http.StatusUnauthorized},
+		{"foreign origin", "127.0.0.1:1234", "localhost:3000", "https://attacker.example", "cross-site", http.StatusUnauthorized},
+		{"foreign origin without fetch metadata", "127.0.0.1:1234", "localhost:3000", "https://attacker.example", "", http.StatusUnauthorized},
+		{"cross-site without origin", "127.0.0.1:1234", "localhost:3000", "", "cross-site", http.StatusUnauthorized},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "http://"+test.host+"/api/user/auth/refresh", nil)
+			c.Request.RemoteAddr = test.peer
+			c.Request.Header.Set("X-Forwarded-For", "127.0.0.1")
+			if test.origin != "" {
+				c.Request.Header.Set("Origin", test.origin)
+			}
+			if test.fetchSite != "" {
+				c.Request.Header.Set("Sec-Fetch-Site", test.fetchSite)
+			}
+			localAutoLogin(c)
+			assert.Equal(t, test.want, c.Writer.Status())
+		})
+	}
+}
+
 func TestAuthLogoutRejectsRefreshCookieSessionMismatch(t *testing.T) {
 	previousDB := model.DB
 	previousRedis := common.RedisEnabled

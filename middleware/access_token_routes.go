@@ -305,7 +305,28 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"DELETE /api/deployments/:id":                       accessTokenScopeRule("deployment:write"),
 
 	// router/relay-router.go
-	"POST /pg/chat/completions": accessTokenSessionRule,
+	"POST /pg/chat/completions":                                 accessTokenSessionRule,
+	"POST /pg/audio/speech":                                     accessTokenSessionRule,
+	"POST /pg/images/generations":                               accessTokenSessionRule,
+	"GET /pg/agent/models":                                      accessTokenSessionRule,
+	"OPTIONS /pg/agent/*path":                                   accessTokenSessionRule,
+	"GET /pg/agent/sessions":                                    accessTokenSessionRule,
+	"POST /pg/agent/sessions":                                   accessTokenSessionRule,
+	"GET /pg/agent/extensions":                                  accessTokenSessionRule,
+	"GET /pg/agent/sessions/:sessionID":                         accessTokenSessionRule,
+	"PATCH /pg/agent/sessions/:sessionID":                       accessTokenSessionRule,
+	"DELETE /pg/agent/sessions/:sessionID":                      accessTokenSessionRule,
+	"POST /pg/agent/sessions/:sessionID/model":                  accessTokenSessionRule,
+	"GET /pg/agent/sessions/:sessionID/messages":                accessTokenSessionRule,
+	"POST /pg/agent/sessions/:sessionID/messages":               accessTokenSessionRule,
+	"POST /pg/agent/sessions/:sessionID/messages/:messageID":    accessTokenSessionRule,
+	"POST /pg/agent/sessions/:sessionID/undo":                   accessTokenSessionRule,
+	"POST /pg/agent/sessions/:sessionID/resume":                 accessTokenSessionRule,
+	"GET /pg/agent/sessions/:sessionID/diff":                    accessTokenSessionRule,
+	"GET /pg/agent/sessions/:sessionID/permissions":             accessTokenSessionRule,
+	"POST /pg/agent/sessions/:sessionID/permissions/:requestID": accessTokenSessionRule,
+	"POST /pg/agent/sessions/:sessionID/stop":                   accessTokenSessionRule,
+	"GET /pg/agent/sessions/:sessionID/events":                  accessTokenSessionRule,
 }
 
 var (

@@ -9,11 +9,47 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPlaygroundSpeechRequiresDashboardSession(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	engine := gin.New()
+	SetRelayRouter(engine)
+	rule, exists := middleware.AccessTokenRouteRule("POST /pg/audio/speech")
+	require.True(t, exists)
+	assert.Equal(t, "session", rule.Kind())
+	for _, authorization := range []string{"", "Bearer invalid-speech-credential"} {
+		t.Run(authorization, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/pg/audio/speech", strings.NewReader(`{"model":"gemini-2.5-flash-tts","input":"Ciao","voice":"alloy"}`))
+			request.Header.Set("Content-Type", "application/json")
+			if authorization != "" {
+				request.Header.Set("Authorization", authorization)
+			}
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, request)
+			assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+		})
+	}
+}
+
+func TestPlaygroundImagesRequiresDashboardSession(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	engine := gin.New()
+	SetRelayRouter(engine)
+	rule, exists := middleware.AccessTokenRouteRule("POST /pg/images/generations")
+	require.True(t, exists)
+	assert.Equal(t, "session", rule.Kind())
+	request := httptest.NewRequest(http.MethodPost, "/pg/images/generations", strings.NewReader(`{"model":"gpt-image-2.5-sunburst","prompt":"A blue circle"}`))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+}
 
 func TestListModelsSupportsOpenAIAndGeminiAuthentication(t *testing.T) {
 	setupRelayRouterTestDB(t)
