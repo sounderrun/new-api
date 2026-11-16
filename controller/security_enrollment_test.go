@@ -98,9 +98,12 @@ func setupSecurityEnrollmentTest(t *testing.T) (*model.User, service.AuthIdentit
 		common.RedisEnabled, common.SessionSecret = previousRedis, previousSecret
 		common.PasswordLoginEncryptionEnabled = previousEncryption
 		*system_setting.GetPasskeySettings() = previousSettings
-		connection, err := db.DB()
-		if err == nil {
-			_ = connection.Close()
+		// Both handles live in t.TempDir(); Windows refuses to remove the directory
+		// while either one is still open.
+		for _, handle := range []*gorm.DB{db, logDB} {
+			if connection, err := handle.DB(); err == nil {
+				_ = connection.Close()
+			}
 		}
 	})
 	password, err := common.Password2Hash("enrollment-password")

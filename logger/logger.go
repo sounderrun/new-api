@@ -39,6 +39,19 @@ func GetCurrentLogPath() string {
 	return currentLogPath
 }
 
+// CloseCurrentLogFile releases the log file the logger is holding. Windows refuses
+// to remove a directory while a handle inside it is open, so anything that discards
+// the log directory (tests, shutdown paths) has to close it first.
+func CloseCurrentLogFile() {
+	currentLogPathMu.Lock()
+	fd := currentLogFile
+	currentLogFile = nil
+	currentLogPathMu.Unlock()
+	if fd != nil {
+		_ = fd.Close()
+	}
+}
+
 func SetupLogger() {
 	defer func() {
 		setupLogWorking = false

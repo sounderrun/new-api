@@ -834,6 +834,13 @@ func newAuditTestDatabase(t *testing.T, kind, dsn string) (*gorm.DB, string) {
 		path := t.TempDir() + "/audit.db"
 		db, err := gorm.Open(sqlite.Open(path), &gorm.Config{})
 		require.NoError(t, err)
+		// Windows cannot remove the temp directory while this handle is open, so the
+		// connection has to be closed before t.TempDir() cleanup runs.
+		t.Cleanup(func() {
+			if connection, err := db.DB(); err == nil {
+				_ = connection.Close()
+			}
+		})
 		return db, path
 	}
 	require.NotEmpty(t, dsn)
@@ -1052,6 +1059,21 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 			for _, upgrade := range []bool{false, true} {
 				t.Run(fmt.Sprintf("upgrade=%v", upgrade), func(t *testing.T) {
 					db, isolatedDSN := newAuditTestDatabase(t, tc.name, dsn)
+					// model.InitDB()/InitLogDB() below open a fresh handle on the same
+					// SQLite file on every iteration, so the earlier pools are orphaned.
+					// Windows cannot remove the temp directory while any of them is open.
+					var initPools []*gorm.DB
+					t.Cleanup(func() {
+						handles := append([]*gorm.DB{db, model.DB, model.LOG_DB}, initPools...)
+						for _, handle := range handles {
+							if handle == nil {
+								continue
+							}
+							if connection, err := handle.DB(); err == nil {
+								_ = connection.Close()
+							}
+						}
+					})
 					t.Setenv("LOG_SQL_DSN", "")
 					if tc.name == "sqlite" {
 						common.SQLitePath = isolatedDSN
@@ -1077,6 +1099,7 @@ func TestAuditDatabaseMatrix(t *testing.T) {
 					for range 2 {
 						require.NoError(t, model.InitDB())
 						require.NoError(t, model.InitLogDB())
+						initPools = append(initPools, model.DB)
 					}
 					if !upgrade {
 						require.NoError(t, db.Create(&model.User{Username: "fresh-owner", Password: "placeholder", AffCode: "fresh-aff"}).Error)

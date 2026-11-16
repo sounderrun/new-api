@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -31,8 +32,8 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	hosttypes "github.com/QuantumNous/new-api/types"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/samber/lo"
-	"github.com/tidwall/gjson"
 
 	"github.com/gin-gonic/gin"
 )
@@ -52,6 +53,34 @@ func normalizeChannelTestEndpoint(channel *model.Channel, endpointType string) s
 		return string(constant.EndpointTypeOpenAIResponse)
 	}
 	return normalized
+}
+
+// providerTestEndpoints are the endpoints a task plugin channel test tries when
+// its plugin's relay routes do not serve the default one, in this order.
+var providerTestEndpoints = []constant.EndpointType{
+	constant.EndpointTypeOpenAI,
+	constant.EndpointTypeOpenAIResponse,
+	constant.EndpointTypeAnthropic,
+	constant.EndpointTypeGemini,
+	constant.EndpointTypeEmbeddings,
+	constant.EndpointTypeJinaRerank,
+	constant.EndpointTypeImageGeneration,
+}
+
+// providerTestEndpoint returns the endpoint a task plugin channel test uses
+// for model instead of requestPath, which meta's relay routes do not serve.
+// ok is false when they serve requestPath or none of the test endpoints.
+func providerTestEndpoint(meta jsplugin.Meta, requestPath, model string) (endpoint constant.EndpointType, ok bool) {
+	if _, served := meta.RelayRoute(requestPath, model); served {
+		return "", false
+	}
+	for _, endpoint := range providerTestEndpoints {
+		info, _ := common.GetDefaultEndpointInfo(endpoint)
+		if _, served := meta.RelayRoute(strings.ReplaceAll(info.Path, "{model}", model), model); served {
+			return endpoint, true
+		}
+	}
+	return "", false
 }
 
 func resolveChannelTestUserID(c *gin.Context) (int, error) {
@@ -86,7 +115,11 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 		constant.ChannelTypeVidu,
 		constant.ChannelTypeTaskPlugin,
 	}
-	if lo.Contains(unsupportedTestChannelTypes, channel.Type) {
+	// A task plugin channel whose plugin has relay routes tests like an
+	// Advanced Custom channel.
+	plugin, bound := service.PluginOfChannel(channel)
+	providerChannel := bound && plugin.Meta.HasProviderPart()
+	if lo.Contains(unsupportedTestChannelTypes, channel.Type) && !providerChannel {
 		channelTypeName := constant.GetChannelTypeName(channel.Type)
 		return testResult{
 			localErr: fmt.Errorf("%s channel test is not supported", channelTypeName),
@@ -145,6 +178,15 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			requestPath = "/v1/responses"
 		}
 
+	}
+	// A task plugin channel tests on an endpoint its relay routes serve for the
+	// model: the default one when they serve it, else the first they serve.
+	if providerChannel && endpointType == "" {
+		if endpoint, ok := providerTestEndpoint(plugin.Meta, requestPath, testModel); ok {
+			endpointType = string(endpoint)
+			endpointInfo, _ := common.GetDefaultEndpointInfo(endpoint)
+			requestPath = strings.ReplaceAll(endpointInfo.Path, "{model}", testModel)
+		}
 	}
 	// Gemini 原生流式通过 URL action（:streamGenerateContent）表达而非请求体字段，
 	// GeminiChatRequest.IsStream 依据请求 URL 判定，合成请求路径需与生产入口保持一致
@@ -273,7 +315,8 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	// 更新请求中的模型名称
 	request.SetModelName(testModel)
 
-	apiType, _ := common.ChannelType2APIType(channel.Type)
+	// InitChannelMeta resolved the API type, the provider plugin one included.
+	apiType := info.ApiType
 	if info.RelayMode == relayconstant.RelayModeResponsesCompact &&
 		!common.SupportsResponsesCompact(channel.Type, apiType) {
 		return testResult{
@@ -619,7 +662,7 @@ func detectErrorFromTestResponseBody(respBody []byte) error {
 	if len(b) == 0 {
 		return nil
 	}
-	if err := detectErrorFromTestJSONBytes(b); err != nil {
+	if err := detectErrorFromJSONBytes(b); err != nil {
 		return err
 	}
 
@@ -635,7 +678,7 @@ func detectErrorFromTestResponseBody(respBody []byte) error {
 		if len(payload) == 0 || bytes.Equal(payload, []byte("[DONE]")) {
 			continue
 		}
-		if err := detectErrorFromTestJSONBytes(payload); err != nil {
+		if err := detectErrorFromJSONBytes(payload); err != nil {
 			return err
 		}
 	}
@@ -679,32 +722,16 @@ func shouldUseStreamForAutomaticChannelTest(channel *model.Channel) bool {
 	return channel != nil && channel.Type == constant.ChannelTypeCodex
 }
 
-func detectErrorFromTestJSONBytes(jsonBytes []byte) error {
-	if len(jsonBytes) == 0 {
+// detectErrorFromJSONBytes keeps the upstream type/code on the error. The perf
+// metrics classifier reads them to separate a business rejection (invalid_request_error,
+// context_length_exceeded, ...) from a genuine channel failure; a plain fmt.Errorf
+// would make every rejected request count as a broken channel.
+func detectErrorFromJSONBytes(jsonBytes []byte) error {
+	message := detectErrorMessageFromJSONBytes(jsonBytes)
+	if message == "" {
 		return nil
 	}
-	if jsonBytes[0] != '{' && jsonBytes[0] != '[' {
-		return nil
-	}
-	errVal := gjson.GetBytes(jsonBytes, "error")
-	if !errVal.Exists() || errVal.Type == gjson.Null {
-		return nil
-	}
-
-	message := gjson.GetBytes(jsonBytes, "error.message").String()
-	if message == "" {
-		message = gjson.GetBytes(jsonBytes, "error.error.message").String()
-	}
-	if message == "" && errVal.Type == gjson.String {
-		message = errVal.String()
-	}
-	if message == "" {
-		message = errVal.Raw
-	}
-	message = strings.TrimSpace(message)
-	if message == "" {
-		message = "upstream returned error payload"
-	}
+	errVal := ojson.GetBytes(jsonBytes, "error")
 	if nested := errVal.Get("error"); nested.Exists() {
 		errVal = nested
 	}
@@ -713,6 +740,35 @@ func detectErrorFromTestJSONBytes(jsonBytes []byte) error {
 		Type:    errVal.Get("type").String(),
 		Code:    errVal.Get("code").Value(),
 	}, http.StatusInternalServerError)
+}
+
+func detectErrorMessageFromJSONBytes(jsonBytes []byte) string {
+	if len(jsonBytes) == 0 {
+		return ""
+	}
+	if jsonBytes[0] != '{' && jsonBytes[0] != '[' {
+		return ""
+	}
+	errVal := ojson.GetBytes(jsonBytes, "error")
+	if !errVal.Exists() || errVal.Type == ojson.Null {
+		return ""
+	}
+
+	message := ojson.GetBytes(jsonBytes, "error.message").String()
+	if message == "" {
+		message = ojson.GetBytes(jsonBytes, "error.error.message").String()
+	}
+	if message == "" && errVal.Type == ojson.String {
+		message = errVal.String()
+	}
+	if message == "" {
+		message = errVal.Raw
+	}
+	message = strings.TrimSpace(message)
+	if message == "" {
+		return "upstream returned error payload"
+	}
+	return message
 }
 
 func buildTestRequest(model string, endpointType string, channel *model.Channel, isStream bool) dto.Request {

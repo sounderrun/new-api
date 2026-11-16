@@ -36,7 +36,9 @@ import { CommandMenu } from '../command-menu'
 import { Search } from '../search'
 
 const adminEntries = ['Channels', 'Models', 'Users', 'Redemption Codes']
-const superAdminEntries = ['System Info', 'Task Plugins', 'System Settings']
+// LOCAL PATCH: System Info and Plugins are removed from this deployment's sidebar,
+// so the super-admin fixture only carries the entries that still exist.
+const superAdminEntries = ['Request processing', 'System Settings']
 
 // jsdom lacks the Web Animations API the menu's scroll area waits on.
 const getAnimationsDescriptor = Object.getOwnPropertyDescriptor(
@@ -130,6 +132,15 @@ test('root search preserves the local navigation and theme choices', async () =>
   for (const entry of ['System Info', 'Task Plugins', 'System']) {
     expect(entries).not.toContain(entry)
   }
+})
+
+test('super admins find Request processing right before System Settings', async () => {
+  const entries = await searchEntriesFor(ROLE.SUPER_ADMIN)
+
+  expect(entries).toEqual(expect.arrayContaining(superAdminEntries))
+  expect(entries.indexOf('Request processing')).toBe(
+    entries.indexOf('System Settings') - 1
+  )
 })
 
 test('pages hidden in the sidebar settings stay out of search', async () => {
