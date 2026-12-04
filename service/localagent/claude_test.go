@@ -57,3 +57,23 @@ func quote(value string) string {
 	raw, _ := common.Marshal(value)
 	return string(raw)
 }
+
+func TestRuntimeConfigAllowsExternalDirectory(t *testing.T) {
+	cfg := runtimeConfig("http://127.0.0.1:1234/v1", claudeExtensions{
+		skills:   []string{},
+		servers:  map[string]any{"rea": map[string]any{"type": "local"}},
+		commands: map[string]any{},
+	})
+	rules := cfg["permissions"].([]map[string]string)
+	effects := make(map[string]string, len(rules))
+	for _, rule := range rules {
+		effects[rule["action"]] = rule["effect"]
+	}
+	assert.Equal(t, "allow", effects["external_directory"])
+	assert.Equal(t, "allow", effects["read"])
+	assert.Equal(t, "deny", effects["subagent"])
+	assert.Equal(t, "deny", effects["webfetch"])
+	mcpCfg, ok := cfg["mcp"].(map[string]any)
+	require.True(t, ok)
+	assert.Empty(t, mcpCfg["servers"])
+}

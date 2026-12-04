@@ -40,7 +40,7 @@ type localAgentBridge struct {
 
 var playgroundAgent = &localAgentBridge{}
 
-const agentPromptPrefix = "Work only in this session's selected folder. Never permanently delete files or folders; use the operating system Recycle Bin. Call tools directly: the runtime pauses edits and commands for approval. Do not replace tool calls with approval questions in chat. Do not bypass a rejected permission or retry an interrupted command.\n\n"
+const agentPromptPrefix = "Never permanently delete files or folders; use the operating system Recycle Bin. Call tools directly: the runtime pauses edits and commands for approval. Do not replace tool calls with approval questions in chat. Do not bypass a rejected permission or retry an interrupted command.\n\n"
 
 func (b *localAgentBridge) do(ctx context.Context, method, path string, body []byte) (*http.Response, error) {
 	b.init.Do(func() {

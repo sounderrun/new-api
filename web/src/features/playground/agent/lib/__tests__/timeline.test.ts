@@ -137,6 +137,18 @@ describe('normalizeMessages', () => {
     ])
     expect((message as { text: string }).text).toBe('plain')
   })
+
+  test('strips the legacy folder-restricted bridge prefix too', () => {
+    const [message] = normalizeMessages([
+      {
+        type: 'user',
+        id: 'm1',
+        time: { created: 1 },
+        text: `Work only in this session's selected folder. ${BRIDGE_PROMPT_PREFIX}Fix it`,
+      },
+    ])
+    expect((message as { text: string }).text).toBe('Fix it')
+  })
 })
 
 describe('applyAgentEvent', () => {

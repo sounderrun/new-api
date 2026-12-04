@@ -30,12 +30,16 @@ import type {
 // The bridge prepends these instructions to every prompt (see
 // controller/playground_agent.go). They are hidden from the user's bubble.
 export const BRIDGE_PROMPT_PREFIX =
-  "Work only in this session's selected folder. Never permanently delete files or folders; use the operating system Recycle Bin. Call tools directly: the runtime pauses edits and commands for approval. Do not replace tool calls with approval questions in chat. Do not bypass a rejected permission or retry an interrupted command.\n\n"
+  'Never permanently delete files or folders; use the operating system Recycle Bin. Call tools directly: the runtime pauses edits and commands for approval. Do not replace tool calls with approval questions in chat. Do not bypass a rejected permission or retry an interrupted command.\n\n'
+
+const LEGACY_BRIDGE_PROMPT_PREFIX =
+  `Work only in this session's selected folder. ${BRIDGE_PROMPT_PREFIX}`
 
 export function stripBridgePrefix(text: string): string {
-  return text.startsWith(BRIDGE_PROMPT_PREFIX)
-    ? text.slice(BRIDGE_PROMPT_PREFIX.length)
-    : text
+  for (const prefix of [BRIDGE_PROMPT_PREFIX, LEGACY_BRIDGE_PROMPT_PREFIX]) {
+    if (text.startsWith(prefix)) return text.slice(prefix.length)
+  }
+  return text
 }
 
 function keyParts(parts: AgentAssistantPart[]): AgentAssistantPart[] {

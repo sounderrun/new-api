@@ -91,7 +91,7 @@ export function AgentNewSessionDialog(props: AgentNewSessionDialogProps) {
             <DialogTitle>{t('New agent session')}</DialogTitle>
             <DialogDescription>
               {t(
-                'The agent works only inside the folder you choose. It can read files, edit them and run commands there.'
+                'Pick a folder and the agent will read files, edit them and run commands there, asking for your approval.'
               )}
             </DialogDescription>
           </DialogHeader>
